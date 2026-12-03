@@ -89,7 +89,7 @@ Route::post('/chat/ask', [ChatbotController::class, 'ask'])->middleware('throttl
 Route::get('/chat/history', [ChatbotController::class, 'getHistory'])->name('chat.history');
 Route::delete('/chat/clear-history', [ChatbotController::class, 'clearHistory'])->name('chat.clear-history');
 Route::get('/chat/check-session', [ChatbotController::class, 'checkSession'])->name('chat.check-session');
-Route::post('/api/gemini', [RecommendationController::class, 'getRecommendation']);
+Route::post('/api/gemini', [RecommendationController::class, 'getRecommendation'])->middleware('throttle:2,1');
 
 //chart data
 Route::get('/api/chart-data', [PendaftaranController::class, 'getChartData']);
