@@ -6,6 +6,8 @@ use App\Models\ActivityLog;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 class LoginController extends Controller
 {
@@ -21,21 +23,41 @@ class LoginController extends Controller
     public function login(Request $request)
     {
         $request->validate([
-            'username' => 'required',
-            'password' => 'required',
+            'username' => 'required|string',
+            'password' => 'required|string',
         ]);
 
-        $credentials = $request->only('username', 'password');
+        $throttleKey = $this->throttleKey($request);
 
-        // Cek dulu apakah user exists dan aktif
+        // 1. Cek apakah percobaan sudah mencapai batas (5x)
+        if (RateLimiter::tooManyAttempts($throttleKey, 3)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            ActivityLog::create([
+                'user_id' => null,
+                'action' => 'LOGIN_LOCKOUT',
+                'model_type' => User::class,
+                'model_id' => null,
+                'description' => "Login locked out for username: {$request->input('username')} ({$seconds}s remaining)",
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+
+            return redirect()->back()
+                ->withInput($request->only('username'))
+                ->with('error', "Terlalu banyak percobaan login. Silakan coba lagi dalam {$seconds} detik.");
+        }
+
+        $credentials = $request->only('username', 'password');
         $user = User::where('username', $credentials['username'])->first();
 
         if ($user) {
-            // Jika user ditemukan tapi tidak aktif
             if (! $user->is_active) {
-                // Log activity tanpa user_id (karena user tidak aktif)
+                // 2. Tambah hitungan gagal (berlaku 60 detik)
+                RateLimiter::hit($throttleKey, 60);
+
                 ActivityLog::create([
-                    'user_id' => null, // Set null untuk user tidak aktif
+                    'user_id' => null,
                     'action' => 'LOGIN_FAILED',
                     'model_type' => User::class,
                     'model_id' => $user->id,
@@ -44,14 +66,16 @@ class LoginController extends Controller
                     'user_agent' => $request->userAgent(),
                 ]);
 
-                return redirect()->back()->with('error', 'Akun Anda telah dinonaktifkan.');
+                return redirect()->back()
+                    ->withInput($request->only('username'))
+                    ->with('error', 'Akun Anda telah dinonaktifkan.');
             }
 
-            // Jika user aktif, coba login
             if (Auth::attempt($credentials)) {
+                // 3. Reset hitungan rate limit saat login berhasil
+                RateLimiter::clear($throttleKey);
                 $request->session()->regenerate();
 
-                // Log activity login berhasil
                 ActivityLog::create([
                     'user_id' => Auth::id(),
                     'action' => 'LOGIN',
@@ -66,9 +90,11 @@ class LoginController extends Controller
             }
         }
 
-        // Log activity untuk login gagal (username/password salah)
+        // 4. Tambah hitungan gagal jika username tidak ditemukan atau password salah
+        RateLimiter::hit($throttleKey, 60);
+
         ActivityLog::create([
-            'user_id' => null, // Set null karena login gagal
+            'user_id' => null,
             'action' => 'LOGIN_FAILED',
             'model_type' => User::class,
             'model_id' => $user->id ?? null,
@@ -77,7 +103,9 @@ class LoginController extends Controller
             'user_agent' => $request->userAgent(),
         ]);
 
-        return redirect()->back()->with('error', 'Username atau password salah.');
+        return redirect()->back()
+            ->withInput($request->only('username'))
+            ->with('error', 'Username atau password salah.');
     }
 
     public function logout(Request $request)
@@ -100,5 +128,10 @@ class LoginController extends Controller
         $request->session()->regenerateToken();
 
         return redirect()->route('admin.login');
+    }
+
+    protected function throttleKey(Request $request): string
+    {
+        return Str::transliterate(Str::lower($request->input('username')).'|'.$request->ip());
     }
 }

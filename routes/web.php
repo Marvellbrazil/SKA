@@ -85,7 +85,7 @@ Route::get('/jurusan/{jurusan:slug}', [JurusanController::class, 'show'])->name(
 Route::get('/berita/{berita}', [BeritaController::class, 'show'])->name('berita.show');
 
 // Chatbot routes
-Route::post('/chat/ask', [ChatbotController::class, 'ask'])->name('chat.ask');
+Route::post('/chat/ask', [ChatbotController::class, 'ask'])->middleware('throttle:2,1')->name('chat.ask');
 Route::get('/chat/history', [ChatbotController::class, 'getHistory'])->name('chat.history');
 Route::delete('/chat/clear-history', [ChatbotController::class, 'clearHistory'])->name('chat.clear-history');
 Route::get('/chat/check-session', [ChatbotController::class, 'checkSession'])->name('chat.check-session');
